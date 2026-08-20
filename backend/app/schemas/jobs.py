@@ -24,6 +24,32 @@ class DocumentBrief(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class SummaryBrief(BaseModel):
+    summary_text: str
+
+
+class CriticalPointBrief(BaseModel):
+    id: uuid.UUID
+    text: str
+    source_excerpt: str
+
+    model_config = {"from_attributes": True}
+
+
+class EntityBrief(BaseModel):
+    id: uuid.UUID
+    drug_name: str
+    dose: Optional[str] = None
+    unit: Optional[str] = None
+    route: Optional[str] = None
+    frequency: Optional[str] = None
+    duration: Optional[str] = None
+    indication: Optional[str] = None
+    source_page: Optional[int] = None
+
+    model_config = {"from_attributes": True}
+
+
 class JobResponse(BaseModel):
     id: uuid.UUID
     status: str
@@ -31,6 +57,9 @@ class JobResponse(BaseModel):
     primary_document: Optional[DocumentBrief] = None
     reference_document: Optional[DocumentBrief] = None
     stages: list[StageResponse] = []
+    summary: Optional[SummaryBrief] = None
+    critical_points: list[CriticalPointBrief] = []
+    entities: list[EntityBrief] = []
 
 
 class UploadResponse(BaseModel):

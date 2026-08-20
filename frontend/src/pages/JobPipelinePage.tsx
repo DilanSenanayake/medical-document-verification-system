@@ -254,9 +254,75 @@ export default function JobPipelinePage() {
             )}
 
             {job.status === "done" && (
-              <p className="mt-6 text-sm text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
-                All stages completed (stub pipeline). Document review UI arrives in a later step.
-              </p>
+              <div className="mt-8 space-y-6 text-left">
+                {job.summary && (
+                  <section className="bg-white border border-slate-200 rounded-xl p-5">
+                    <h2 className="text-sm font-semibold text-slate-800 mb-2">Summary</h2>
+                    <p className="text-sm text-slate-600 whitespace-pre-wrap leading-relaxed">
+                      {job.summary.summary_text}
+                    </p>
+                  </section>
+                )}
+
+                {job.critical_points && job.critical_points.length > 0 && (
+                  <section className="bg-white border border-slate-200 rounded-xl p-5">
+                    <h2 className="text-sm font-semibold text-slate-800 mb-3">Critical points</h2>
+                    <ul className="space-y-3">
+                      {job.critical_points.map((p) => (
+                        <li key={p.id} className="text-sm">
+                          <p className="text-slate-800 font-medium">{p.text}</p>
+                          <p className="text-xs text-slate-500 mt-1 italic">
+                            Source: “{p.source_excerpt}”
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
+                {job.entities && job.entities.length > 0 && (
+                  <section className="bg-white border border-slate-200 rounded-xl p-5">
+                    <h2 className="text-sm font-semibold text-slate-800 mb-3">
+                      Extracted medications
+                    </h2>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="text-slate-500 border-b">
+                          <tr>
+                            <th className="py-2 pr-2">Drug</th>
+                            <th className="py-2 pr-2">Dose</th>
+                            <th className="py-2 pr-2">Route</th>
+                            <th className="py-2 pr-2">Frequency</th>
+                            <th className="py-2 pr-2">Duration</th>
+                            <th className="py-2">Indication</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {job.entities.map((e) => (
+                            <tr key={e.id} className="border-b border-slate-100">
+                              <td className="py-2 pr-2 font-medium text-slate-800">{e.drug_name}</td>
+                              <td className="py-2 pr-2 text-slate-600">
+                                {[e.dose, e.unit].filter(Boolean).join(" ") || "—"}
+                              </td>
+                              <td className="py-2 pr-2 text-slate-600">{e.route || "—"}</td>
+                              <td className="py-2 pr-2 text-slate-600">{e.frequency || "—"}</td>
+                              <td className="py-2 pr-2 text-slate-600">{e.duration || "—"}</td>
+                              <td className="py-2 text-slate-600">{e.indication || "—"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
+
+                {!job.summary && (!job.entities || job.entities.length === 0) && (
+                  <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    Pipeline finished but no GenAI outputs were stored. Ensure GROQ_API_KEY
+                    (or ANTHROPIC_API_KEY) is set and the GenAI stages succeeded.
+                  </p>
+                )}
+              </div>
             )}
           </>
         )}

@@ -20,8 +20,9 @@ class Settings(BaseSettings):
     # File storage
     UPLOAD_DIR: str = "/app/uploads"
 
-    # LLM
-    OPENAI_API_KEY: str = ""
+    # LLM — Groq primary (OpenAI-compatible API)
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
     ANTHROPIC_API_KEY: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=True)

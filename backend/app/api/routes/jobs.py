@@ -21,10 +21,19 @@ from app.api.deps import get_current_user
 from app.core.security import decode_access_token
 from app.db.session import AsyncSessionLocal, get_db
 from app.models.document import Document
+from app.models.entity import ExtractedEntity
 from app.models.job import Job, JobStatus
+from app.models.summary import CriticalPoint, Summary
 from app.models.user import User
 from app.pipeline.stages import PIPELINE_STAGES
-from app.schemas.jobs import DocumentBrief, JobResponse, StageResponse
+from app.schemas.jobs import (
+    CriticalPointBrief,
+    DocumentBrief,
+    EntityBrief,
+    JobResponse,
+    StageResponse,
+    SummaryBrief,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +80,17 @@ async def _build_job_response(db: AsyncSession, job: Job) -> JobResponse:
     primary = await db.get(Document, job.primary_document_id)
     reference = await db.get(Document, job.reference_document_id)
     stages = _sort_stages(job.stages or [])
+
+    summary_row = (
+        await db.execute(select(Summary).where(Summary.job_id == job.id))
+    ).scalar_one_or_none()
+    points = (
+        await db.execute(select(CriticalPoint).where(CriticalPoint.job_id == job.id))
+    ).scalars().all()
+    entities = (
+        await db.execute(select(ExtractedEntity).where(ExtractedEntity.job_id == job.id))
+    ).scalars().all()
+
     return JobResponse(
         id=job.id,
         status=job.status.value if hasattr(job.status, "value") else str(job.status),
@@ -100,6 +120,9 @@ async def _build_job_response(db: AsyncSession, job: Job) -> JobResponse:
             )
             for s in stages
         ],
+        summary=SummaryBrief(summary_text=summary_row.summary_text) if summary_row else None,
+        critical_points=[CriticalPointBrief.model_validate(p) for p in points],
+        entities=[EntityBrief.model_validate(e) for e in entities],
     )
 
 

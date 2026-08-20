@@ -52,6 +52,28 @@ export interface DocumentBrief {
   kind: string;
 }
 
+export interface SummaryBrief {
+  summary_text: string;
+}
+
+export interface CriticalPointBrief {
+  id: string;
+  text: string;
+  source_excerpt: string;
+}
+
+export interface EntityBrief {
+  id: string;
+  drug_name: string;
+  dose: string | null;
+  unit: string | null;
+  route: string | null;
+  frequency: string | null;
+  duration: string | null;
+  indication: string | null;
+  source_page: number | null;
+}
+
 export interface JobResponse {
   id: string;
   status: "pending" | "running" | "done" | "failed";
@@ -59,6 +81,9 @@ export interface JobResponse {
   primary_document: DocumentBrief | null;
   reference_document: DocumentBrief | null;
   stages: StageResponse[];
+  summary: SummaryBrief | null;
+  critical_points: CriticalPointBrief[];
+  entities: EntityBrief[];
 }
 
 export interface UploadResponse {

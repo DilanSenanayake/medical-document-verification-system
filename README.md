@@ -46,15 +46,15 @@ docker compose exec backend python scripts/seed.py
 | Email    | `demo@medverify.com`   |
 | Password | `Demo1234!`            |
 
-### Try the pipeline (Step 2)
+### Try the pipeline (Step 2–3)
 
-1. Log in at http://localhost:5173
-2. Open **Upload documents**
-3. Upload any PDF/DOCX pair (e.g. the provided medical documents in the repo)
-4. Watch the eight stages advance live on the job page
-5. Refresh mid-run — status comes from the DB, not memory
+1. Set `GROQ_API_KEY` in `.env` (free key from https://console.groq.com/keys), then recreate worker/backend:
+   `docker compose up -d --force-recreate backend worker`
+2. Log in at http://localhost:5173
+3. Upload a primary + reference PDF/DOCX pair
+4. Watch stages advance; when done, the job page shows summary, critical points, and medications
 
-To force a stage failure: set `FAIL_STAGE=embedded` in `.env`, recreate the worker (`docker compose up -d --force-recreate worker`), and upload again.
+Without an API key, GenAI stages (`summarized`, `key points extracted`, `entities extracted`) fail with a clear error on the stage row. `ANTHROPIC_API_KEY` still works as a fallback if Groq is unset.
 
 ## Architecture Overview
 
@@ -198,18 +198,35 @@ Powers real-time pipeline visibility via SSE.
 
 If the DB transaction fails, the transaction is rolled back and any files already written are deleted. If Celery enqueue fails after commit, the job is marked `failed` so it cannot hang in `pending`.
 
-### Async pipeline (Step 2)
+### Async pipeline (Step 2–3)
 The Celery worker advances stages in order:  
 `parsed → chunked → embedded → summarized → key points extracted → entities extracted → verified → done`.
 
-Each stage is a stub (sleep + no GenAI). Stage start/end updates `job_stages` with timestamps. On exception the stage and job are marked `failed` with `error_message` — jobs never stay stuck in `running`.
+| Stage | Step 3 status |
+|-------|----------------|
+| `parsed` | **Real** — PDF/DOCX text extraction with page markers |
+| `chunked` / `embedded` / `verified` | Stub (Step 4) |
+| `summarized` | **Real** — LLM summary stored in `summaries` |
+| `key points extracted` | **Real** — grounded critical points in `critical_points` |
+| `entities extracted` | **Real** — Pydantic-validated medications in `extracted_entities` |
+| `done` | Stub marker stage |
+
+Stage start/end updates `job_stages` with timestamps. On exception the stage and job are marked `failed` with `error_message` — jobs never stay stuck in `running`.
 
 Live progress: `GET /jobs/{id}/stream` (SSE) polls the DB every 0.5s.  
-Refresh-safe snapshot: `GET /jobs/{id}` reads the same DB state.
+Refresh-safe snapshot: `GET /jobs/{id}` includes stages plus summary / critical points / entities when present.
 
 Structured logs: each stage emits `stage_start` / `stage_end` with `job_id`, stage name, duration, and outcome.
 
 To artificially fail a stage for testing, set `FAIL_STAGE=<stage_name>` on the worker (e.g. `FAIL_STAGE=embedded`) and restart it.
+
+### Summary tone & length (Step 3)
+The summarizer targets **~150–250 words** of plain language for a patient/caregiver audience: neutral, non-alarmist, no invented clinical advice. Prompt constraints require using only information present in the primary document.
+
+**Default LLM:** Groq `openai/gpt-oss-120b` via the OpenAI-compatible API (`GROQ_API_KEY`). (Llama 3.3 was retired on Groq’s free/dev tier in Aug 2026.) Optional fallback: Anthropic `claude-3-5-haiku-20241022` if `ANTHROPIC_API_KEY` is set and Groq is not. For a faster/cheaper Groq option set `GROQ_MODEL=openai/gpt-oss-20b`.
+
+### Critical points grounding (Step 3)
+The model must return a `source_excerpt` per point. After the LLM call, any point whose excerpt is not grounded in the source text (substring / token overlap check) is **dropped** before DB write. The prompt forbids adding clinical advice absent from the document.
 
 ### User ownership
 Every query against `documents`, `jobs`, `reference_chunks`, `extracted_entities`, `verifications`, `summaries`, and `critical_points` applies a `WHERE user_id = :current_user_id` filter derived from the JWT. This is enforced at the SQLAlchemy query layer, not just at the route level. A cross-user isolation test in `tests/test_auth.py` proves user B cannot access user A's job.

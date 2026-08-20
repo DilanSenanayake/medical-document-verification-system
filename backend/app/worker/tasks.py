@@ -1,13 +1,13 @@
 """
-Celery pipeline — advances a job through all stub stages.
-Real GenAI/RAG logic replaces stubs in Steps 3–4.
+Celery pipeline — advances a job through all stages.
+Step 3: real parse + summary + critical points + entity extraction.
+Steps chunked/embedded/verified remain stubs until Step 4.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import time
 import uuid
 from datetime import datetime, timezone
 
@@ -15,27 +15,17 @@ from sqlalchemy import select
 
 from app.db.sync_session import SyncSessionLocal
 from app.models.job import Job, JobStage, JobStatus, StageStatus
+from app.pipeline.runner import build_context, run_stage
 from app.pipeline.stages import PIPELINE_STAGES
 from app.worker.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
-# Artificial per-stage delay so SSE progress is visible in the browser
-STUB_STAGE_SLEEP_SECONDS = float(os.getenv("STUB_STAGE_SLEEP_SECONDS", "0.8"))
-
-# Set FAIL_STAGE=<stage_name> to force that stage to fail (acceptance testing)
 FAIL_STAGE = os.getenv("FAIL_STAGE", "").strip() or None
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _run_stub_work(stage_name: str) -> None:
-    """No-op placeholder for real stage logic. Optionally fails for testing."""
-    if FAIL_STAGE and FAIL_STAGE == stage_name:
-        raise RuntimeError(f"Artificial failure at stage '{stage_name}' (FAIL_STAGE env)")
-    time.sleep(STUB_STAGE_SLEEP_SECONDS)
 
 
 @celery_app.task(name="process_job", bind=True, max_retries=0)
@@ -57,6 +47,14 @@ def process_job(self, job_id: str) -> dict:
         job.status = JobStatus.running
         db.commit()
 
+        try:
+            ctx = build_context(db, job)
+        except Exception as exc:
+            job.status = JobStatus.failed
+            db.commit()
+            logger.exception("Failed to build pipeline context job_id=%s", job_id)
+            return {"job_id": job_id, "status": "failed", "error": str(exc)}
+
         for stage_name in PIPELINE_STAGES:
             stage = db.execute(
                 select(JobStage).where(JobStage.job_id == jid, JobStage.stage_name == stage_name)
@@ -74,14 +72,10 @@ def process_job(self, job_id: str) -> dict:
             stage.error_message = None
             db.commit()
 
-            logger.info(
-                "stage_start job_id=%s stage=%s",
-                job_id,
-                stage_name,
-            )
+            logger.info("stage_start job_id=%s stage=%s", job_id, stage_name)
 
             try:
-                _run_stub_work(stage_name)
+                run_stage(db, stage_name, ctx, FAIL_STAGE)
             except Exception as exc:
                 finished = _now()
                 duration = (finished - started).total_seconds()
