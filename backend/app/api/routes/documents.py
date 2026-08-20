@@ -165,5 +165,11 @@ async def upload_documents(
             detail=f"Job persisted but worker enqueue failed: {exc}",
         )
 
-    logger.info("Upload accepted job_id=%s user_id=%s", job_id, current_user.id)
+    logger.info(
+        "journey=ingest job_id=%s user_id=%s primary=%s reference=%s",
+        job_id,
+        current_user.id,
+        primary_name,
+        reference_name,
+    )
     return UploadResponse(job_id=job_id)

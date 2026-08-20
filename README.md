@@ -7,54 +7,41 @@ A full-stack application that ingests a primary medical document and a reference
 ## Quick Start
 
 ### Prerequisites
-- Docker & Docker Compose
-- An OpenAI or Anthropic API key (required from Step 3 onwards)
+- Docker Desktop (or Docker Engine + Compose)
+- A free [Groq API key](https://console.groq.com/keys) (or Anthropic as fallback)
 
-### Setup
+### Setup (under 10 minutes)
 
 ```bash
-# 1. Clone and enter the repository
 git clone <repo-url>
 cd medical-document-verification-system
 
-# 2. Create your .env file
 cp .env.example .env
-# Edit .env and fill in your API key(s)
+# Required: set GROQ_API_KEY=gsk_...
+# Also set JWT_SECRET_KEY and POSTGRES_PASSWORD to non-empty values
 
-# 3. Start all services
 docker compose up --build
 ```
 
-The stack will be available at:
-| Service  | URL                     |
-|----------|-------------------------|
-| Frontend | http://localhost:5173   |
-| Backend  | http://localhost:8000   |
+On backend start, migrations run and the demo user is seeded automatically.
+
+| Service  | URL |
+|----------|-----|
+| Frontend | http://localhost:5173 |
+| Backend  | http://localhost:8000 |
 | API docs | http://localhost:8000/docs |
 
-### Seed Demo User
+**Demo login:** `demo@medverify.com` / `Demo1234!`
 
-After `docker compose up`, run the seed script once:
+### End-to-end walkthrough
 
-```bash
-docker compose exec backend python scripts/seed.py
-```
+1. Sign in with the demo credentials
+2. Upload a primary + reference PDF/DOCX pair
+3. Watch the eight pipeline stages advance live (SSE)
+4. When status is `done`, click **Open document review**
+5. Click a flagged medication to see the cited reference passage
 
-**Demo credentials:**
-| Field    | Value                  |
-|----------|------------------------|
-| Email    | `demo@medverify.com`   |
-| Password | `Demo1234!`            |
-
-### Try the pipeline (Step 2–3)
-
-1. Set `GROQ_API_KEY` in `.env` (free key from https://console.groq.com/keys), then recreate worker/backend:
-   `docker compose up -d --force-recreate backend worker`
-2. Log in at http://localhost:5173
-3. Upload a primary + reference PDF/DOCX pair
-4. Watch stages advance; when done, the job page shows summary, critical points, and medications
-
-Without an API key, GenAI stages (`summarized`, `key points extracted`, `entities extracted`) fail with a clear error on the stage row. `ANTHROPIC_API_KEY` still works as a fallback if Groq is unset.
+Optional manual re-seed: `docker compose exec backend python scripts/seed.py`
 
 ## Architecture Overview
 
@@ -72,8 +59,8 @@ Without an API key, GenAI stages (`summarized`, `key points extracted`, `entitie
                     ┌────────────────────────┼───────────────┐
                     ▼                        ▼               ▼
              ┌────────────┐        ┌──────────────┐  ┌───────────┐
-             │ PostgreSQL │        │    Redis     │  │  OpenAI / │
-             │  +pgvector │        │  (broker)    │  │ Anthropic │
+             │ PostgreSQL │        │    Redis     │  │   Groq /   │
+             │  +pgvector │        │  (broker)    │  │ Anthropic  │
              └────────────┘        └──────────────┘  └───────────┘
 ```
 
@@ -247,6 +234,26 @@ Reference document chunks are split on drug/section headers (ALL-CAPS lines, lab
 ### LLM output validation
 Entity extraction uses a Pydantic schema validated against the LLM JSON output. On a validation failure the prompt is retried once with the validation error appended. If the second attempt also fails the stage is explicitly marked `failed` — never silently swallowed.
 
+### Document view rendering (Step 5)
+Primary documents are shown as **extracted plain text** (with `[Page N]` markers), not via `react-pdf`/PDF.js.  
+**Tradeoff:** avoids a DOCX→PDF conversion pipeline and works for both PDF and DOCX with the same UI; loses original pagination/layout fidelity. Cited reference passages appear in a side panel when a flagged issue is clicked (deep-link into a rendered reference PDF is Extra Credit and deferred).
+
+### Optimistic UI
+The upload page sets a local “Processing…” state **before** the upload HTTP request returns, then navigates to the live pipeline page as soon as `{job_id}` arrives.
+
+### Traceable logging
+A reviewer can follow one document through worker/backend logs using `job_id`:
+
+| Log marker | Meaning |
+|------------|---------|
+| `journey=ingest` | Upload accepted / context built |
+| `stage_start` / `stage_end` | Each pipeline stage with duration + outcome |
+| `journey=extract` | Summary / critical points / entities |
+| `journey=retrieve_verify` | RAG verification |
+| `journey=complete` | Job finished |
+
+Example: `docker compose logs -f worker | findstr job_id=` (PowerShell) or `grep job_id=`.
+
 ### Async pipeline
 Upload returns `{job_id}` immediately. All processing runs in the Celery worker (`worker` service). The HTTP request is never blocked waiting for LLM calls.
 
@@ -257,31 +264,30 @@ Manual / fixture spot-check: for a deliberately wrong Warfarin dose (20 mg vs mo
 
 ## What was deferred and why
 
-| Deferred item                     | Reason                                              |
-|-----------------------------------|-----------------------------------------------------|
-| Deep-link citations into PDF      | Extra Credit — explicitly out of scope per brief §4 |
-| Duplicate upload detection        | Extra Credit — explicitly out of scope per brief §4 |
-| JWT refresh rotation              | Brief explicitly says no refresh rotation           |
-| Separate vector DB (e.g. Pinecone)| Brief says do not add extra infrastructure          |
-| Semantic retrieval eval           | Time-boxed; manual check documented above           |
+| Deferred item | Reason |
+|---------------|--------|
+| Deep-link citations into rendered reference PDF | Extra Credit — out of scope until Steps 1–5 done |
+| Duplicate upload detection | Extra Credit — out of scope |
+| PDF.js / DOCX→PDF conversion | Chose extracted-text review pane under time pressure |
+| JWT refresh rotation | Brief: no refresh rotation |
+| Separate vector DB | Brief: no extra infrastructure |
+| Full semantic retrieval eval suite | Time-boxed; fixture + manual check documented |
 
 ---
 
 ## Known Issues
 
-- The frontend Dockerfile uses `serve` for simplicity; for production use Nginx.
-- `aiosqlite` is used only in unit tests as a SQLite stand-in; the pgvector `Vector` column type is skipped in SQLite mode (the column is created without the `vector` type). Full integration tests require the docker-compose stack.
-- No rate limiting on auth endpoints in this version.
+- Frontend production image uses `serve`; prefer Nginx behind a reverse proxy in real deployments.
+- First `embedded` stage may be slow while FastEmbed downloads `bge-small` weights into the worker container.
+- Groq free-tier rate limits can fail GenAI stages under burst load; retry the upload or switch `GROQ_MODEL=openai/gpt-oss-20b`.
+- Unit tests use SQLite (no pgvector); RAG similarity queries need the Docker Postgres stack.
+- No auth rate limiting / refresh tokens in this version.
+- Empty `POSTGRES_PASSWORD` / `JWT_SECRET_KEY` in `.env` will break or weaken the stack — set real values before demoing.
 
 ---
 
 ## Running Tests
 
 ```bash
-# Install test deps locally
-pip install -r backend/requirements.txt aiosqlite
-
-# Run
-cd backend
-pytest tests/ -v
+docker compose exec backend pytest tests/ -v
 ```

@@ -95,6 +95,7 @@ export interface JobResponse {
   summary: SummaryBrief | null;
   critical_points: CriticalPointBrief[];
   entities: EntityBrief[];
+  primary_text: string | null;
 }
 
 export interface UploadResponse {

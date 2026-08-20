@@ -73,6 +73,8 @@ class JobResponse(BaseModel):
     summary: Optional[SummaryBrief] = None
     critical_points: list[CriticalPointBrief] = []
     entities: list[EntityBrief] = []
+    # Extracted primary text for the document review pane (DOCX/PDF tradeoff: text, not PDF.js)
+    primary_text: Optional[str] = None
 
 
 class UploadResponse(BaseModel):

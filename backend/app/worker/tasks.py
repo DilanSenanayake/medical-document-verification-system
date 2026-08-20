@@ -1,7 +1,5 @@
 """
-Celery pipeline — advances a job through all stages.
-Step 3: real parse + summary + critical points + entity extraction.
-Steps chunked/embedded/verified remain stubs until Step 4.
+Celery pipeline — advances a job through all stages (parse → RAG verify).
 """
 
 from __future__ import annotations
@@ -32,16 +30,15 @@ def _now() -> datetime:
 def process_job(self, job_id: str) -> dict:
     """
     Advance job through PIPELINE_STAGES in order.
-    Each stage: pending → running → done|failed.
-    On failure: mark stage + job failed and stop (never leave job hung in running).
+    Traceable log line at each stage boundary for ingest → extract → retrieve → verify.
     """
     jid = uuid.UUID(job_id)
-    logger.info("process_job start job_id=%s", job_id)
+    logger.info("journey=start job_id=%s", job_id)
 
     with SyncSessionLocal() as db:
         job = db.execute(select(Job).where(Job.id == jid)).scalar_one_or_none()
         if job is None:
-            logger.error("process_job: job not found job_id=%s", job_id)
+            logger.error("journey=abort job_id=%s reason=not_found", job_id)
             return {"job_id": job_id, "status": "not_found"}
 
         job.status = JobStatus.running
@@ -49,10 +46,16 @@ def process_job(self, job_id: str) -> dict:
 
         try:
             ctx = build_context(db, job)
+            logger.info(
+                "journey=ingest job_id=%s primary_doc=%s reference_doc=%s",
+                job_id,
+                ctx.primary_document_id,
+                ctx.reference_document_id,
+            )
         except Exception as exc:
             job.status = JobStatus.failed
             db.commit()
-            logger.exception("Failed to build pipeline context job_id=%s", job_id)
+            logger.exception("journey=abort job_id=%s reason=context_failed", job_id)
             return {"job_id": job_id, "status": "failed", "error": str(exc)}
 
         for stage_name in PIPELINE_STAGES:
@@ -61,7 +64,11 @@ def process_job(self, job_id: str) -> dict:
             ).scalar_one_or_none()
 
             if stage is None:
-                logger.error("Missing stage row job_id=%s stage=%s", job_id, stage_name)
+                logger.error(
+                    "journey=abort job_id=%s reason=missing_stage stage=%s",
+                    job_id,
+                    stage_name,
+                )
                 job.status = JobStatus.failed
                 db.commit()
                 return {"job_id": job_id, "status": "failed", "error": "missing_stage"}
@@ -107,5 +114,5 @@ def process_job(self, job_id: str) -> dict:
 
         job.status = JobStatus.done
         db.commit()
-        logger.info("process_job complete job_id=%s status=done", job_id)
+        logger.info("journey=complete job_id=%s status=done", job_id)
         return {"job_id": job_id, "status": "done"}

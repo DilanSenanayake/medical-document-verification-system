@@ -80,6 +80,10 @@ async def _load_job_for_user(db: AsyncSession, job_id: uuid.UUID, user_id: uuid.
 
 
 async def _build_job_response(db: AsyncSession, job: Job) -> JobResponse:
+    from pathlib import Path
+
+    from app.pipeline.parse import load_parsed, parse_document
+
     primary = await db.get(Document, job.primary_document_id)
     reference = await db.get(Document, job.reference_document_id)
     stages = _sort_stages(job.stages or [])
@@ -132,6 +136,17 @@ async def _build_job_response(db: AsyncSession, job: Job) -> JobResponse:
             )
         )
 
+    primary_text: str | None = None
+    if primary:
+        cache = Path(primary.storage_path).parent / "parsed_primary.json"
+        try:
+            if cache.exists():
+                primary_text = load_parsed(cache).full_text
+            elif Path(primary.storage_path).exists():
+                primary_text = parse_document(primary.storage_path).full_text
+        except Exception:
+            logger.warning("Could not load primary text for job_id=%s", job.id)
+
     return JobResponse(
         id=job.id,
         status=job.status.value if hasattr(job.status, "value") else str(job.status),
@@ -164,6 +179,7 @@ async def _build_job_response(db: AsyncSession, job: Job) -> JobResponse:
         summary=SummaryBrief(summary_text=summary_row.summary_text) if summary_row else None,
         critical_points=[CriticalPointBrief.model_validate(p) for p in points],
         entities=entity_briefs,
+        primary_text=primary_text,
     )
 
 

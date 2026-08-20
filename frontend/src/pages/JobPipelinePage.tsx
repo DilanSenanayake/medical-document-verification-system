@@ -255,6 +255,15 @@ export default function JobPipelinePage() {
 
             {job.status === "done" && (
               <div className="mt-8 space-y-6 text-left">
+                <div className="flex flex-wrap gap-3">
+                  <Link
+                    to={`/jobs/${jobId}/review`}
+                    className="inline-flex items-center bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg px-5 py-2.5 text-sm transition-colors"
+                  >
+                    Open document review
+                  </Link>
+                </div>
+
                 {job.summary && (
                   <section className="bg-white border border-slate-200 rounded-xl p-5">
                     <h2 className="text-sm font-semibold text-slate-800 mb-2">Summary</h2>

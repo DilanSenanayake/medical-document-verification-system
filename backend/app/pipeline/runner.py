@@ -230,6 +230,7 @@ def _stage_embedded(db: Session, ctx: PipelineContext) -> None:
 
 def _stage_summarized(db: Session, ctx: PipelineContext) -> None:
     parsed = _require_parsed(ctx)
+    logger.info("journey=extract job_id=%s step=summarize chars=%d", ctx.job_id, len(parsed.full_text))
     summary_text = generate_summary(parsed)
     db.query(Summary).filter(Summary.job_id == ctx.job_id).delete()
     db.add(Summary(id=uuid.uuid4(), job_id=ctx.job_id, summary_text=summary_text))
@@ -238,6 +239,7 @@ def _stage_summarized(db: Session, ctx: PipelineContext) -> None:
 
 def _stage_critical_points(db: Session, ctx: PipelineContext) -> None:
     parsed = _require_parsed(ctx)
+    logger.info("journey=extract job_id=%s step=critical_points", ctx.job_id)
     points = extract_critical_points(parsed)
     db.query(CriticalPoint).filter(CriticalPoint.job_id == ctx.job_id).delete()
     for point in points:
@@ -255,6 +257,7 @@ def _stage_critical_points(db: Session, ctx: PipelineContext) -> None:
 
 def _stage_entities(db: Session, ctx: PipelineContext) -> None:
     parsed = _require_parsed(ctx)
+    logger.info("journey=extract job_id=%s step=entities", ctx.job_id)
     meds = extract_medications(parsed)
     db.query(ExtractedEntity).filter(ExtractedEntity.job_id == ctx.job_id).delete()
     for med in meds:
@@ -277,6 +280,11 @@ def _stage_entities(db: Session, ctx: PipelineContext) -> None:
 
 
 def _stage_verified(db: Session, ctx: PipelineContext) -> None:
+    logger.info(
+        "journey=retrieve_verify job_id=%s reference_doc=%s",
+        ctx.job_id,
+        ctx.reference_document_id,
+    )
     count = verify_entities_for_job(
         db,
         job_id=ctx.job_id,

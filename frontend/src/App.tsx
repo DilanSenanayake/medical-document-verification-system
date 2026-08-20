@@ -4,6 +4,7 @@ import SignupPage from "./pages/SignupPage";
 import DashboardPage from "./pages/DashboardPage";
 import UploadPage from "./pages/UploadPage";
 import JobPipelinePage from "./pages/JobPipelinePage";
+import DocumentReviewPage from "./pages/DocumentReviewPage";
 import ProtectedRoute from "./components/ProtectedRoute";
 
 export default function App() {
@@ -33,6 +34,14 @@ export default function App() {
           element={
             <ProtectedRoute>
               <JobPipelinePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/jobs/:jobId/review"
+          element={
+            <ProtectedRoute>
+              <DocumentReviewPage />
             </ProtectedRoute>
           }
         />
