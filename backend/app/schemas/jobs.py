@@ -36,6 +36,18 @@ class CriticalPointBrief(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class VerificationBrief(BaseModel):
+    id: uuid.UUID
+    status: str
+    explanation: str
+    confidence: Optional[float] = None
+    cited_chunk_id: Optional[uuid.UUID] = None
+    cited_passage: Optional[str] = None
+    cited_section_label: Optional[str] = None
+
+    model_config = {"from_attributes": True}
+
+
 class EntityBrief(BaseModel):
     id: uuid.UUID
     drug_name: str
@@ -46,6 +58,7 @@ class EntityBrief(BaseModel):
     duration: Optional[str] = None
     indication: Optional[str] = None
     source_page: Optional[int] = None
+    verification: Optional[VerificationBrief] = None
 
     model_config = {"from_attributes": True}
 

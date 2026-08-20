@@ -23,8 +23,10 @@ from app.db.session import AsyncSessionLocal, get_db
 from app.models.document import Document
 from app.models.entity import ExtractedEntity
 from app.models.job import Job, JobStatus
+from app.models.reference_chunk import ReferenceChunk
 from app.models.summary import CriticalPoint, Summary
 from app.models.user import User
+from app.models.verification import Verification
 from app.pipeline.stages import PIPELINE_STAGES
 from app.schemas.jobs import (
     CriticalPointBrief,
@@ -33,6 +35,7 @@ from app.schemas.jobs import (
     JobResponse,
     StageResponse,
     SummaryBrief,
+    VerificationBrief,
 )
 
 logger = logging.getLogger(__name__)
@@ -91,6 +94,44 @@ async def _build_job_response(db: AsyncSession, job: Job) -> JobResponse:
         await db.execute(select(ExtractedEntity).where(ExtractedEntity.job_id == job.id))
     ).scalars().all()
 
+    entity_briefs: list[EntityBrief] = []
+    for e in entities:
+        ver = (
+            await db.execute(select(Verification).where(Verification.entity_id == e.id))
+        ).scalar_one_or_none()
+        v_brief = None
+        if ver:
+            passage = None
+            section = None
+            if ver.cited_chunk_id:
+                chunk = await db.get(ReferenceChunk, ver.cited_chunk_id)
+                if chunk:
+                    passage = chunk.content
+                    section = chunk.section_label
+            v_brief = VerificationBrief(
+                id=ver.id,
+                status=ver.status.value if hasattr(ver.status, "value") else str(ver.status),
+                explanation=ver.explanation,
+                confidence=ver.confidence,
+                cited_chunk_id=ver.cited_chunk_id,
+                cited_passage=passage,
+                cited_section_label=section,
+            )
+        entity_briefs.append(
+            EntityBrief(
+                id=e.id,
+                drug_name=e.drug_name,
+                dose=e.dose,
+                unit=e.unit,
+                route=e.route,
+                frequency=e.frequency,
+                duration=e.duration,
+                indication=e.indication,
+                source_page=e.source_page,
+                verification=v_brief,
+            )
+        )
+
     return JobResponse(
         id=job.id,
         status=job.status.value if hasattr(job.status, "value") else str(job.status),
@@ -122,7 +163,7 @@ async def _build_job_response(db: AsyncSession, job: Job) -> JobResponse:
         ],
         summary=SummaryBrief(summary_text=summary_row.summary_text) if summary_row else None,
         critical_points=[CriticalPointBrief.model_validate(p) for p in points],
-        entities=[EntityBrief.model_validate(e) for e in entities],
+        entities=entity_briefs,
     )
 
 

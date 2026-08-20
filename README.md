@@ -202,14 +202,16 @@ If the DB transaction fails, the transaction is rolled back and any files alread
 The Celery worker advances stages in order:  
 `parsed → chunked → embedded → summarized → key points extracted → entities extracted → verified → done`.
 
-| Stage | Step 3 status |
-|-------|----------------|
+| Stage | Status |
+|-------|--------|
 | `parsed` | **Real** — PDF/DOCX text extraction with page markers |
-| `chunked` / `embedded` / `verified` | Stub (Step 4) |
+| `chunked` | **Real** — monograph/section header splitting + content_hash cache |
+| `embedded` | **Real** — FastEmbed `BAAI/bge-small-en-v1.5` (384-d) into pgvector |
 | `summarized` | **Real** — LLM summary stored in `summaries` |
 | `key points extracted` | **Real** — grounded critical points in `critical_points` |
 | `entities extracted` | **Real** — Pydantic-validated medications in `extracted_entities` |
-| `done` | Stub marker stage |
+| `verified` | **Real** — RAG retrieval + Supported/Contradicted/Unsupported |
+| `done` | Marker stage |
 
 Stage start/end updates `job_stages` with timestamps. On exception the stage and job are marked `failed` with `error_message` — jobs never stay stuck in `running`.
 
@@ -232,10 +234,15 @@ The model must return a `source_excerpt` per point. After the LLM call, any poin
 Every query against `documents`, `jobs`, `reference_chunks`, `extracted_entities`, `verifications`, `summaries`, and `critical_points` applies a `WHERE user_id = :current_user_id` filter derived from the JWT. This is enforced at the SQLAlchemy query layer, not just at the route level. A cross-user isolation test in `tests/test_auth.py` proves user B cannot access user A's job.
 
 ### Retrieval relevance threshold (Step 4)
-The constant `RETRIEVAL_RELEVANCE_THRESHOLD = 0.75` (cosine similarity) is defined in `app/pipeline/verify.py`. Entities whose top-k chunks all fall below this threshold are marked `unsupported` with an explicit note rather than letting the LLM speculate. The value was chosen conservatively to avoid false negatives on closely named drugs.
+The constant `RETRIEVAL_RELEVANCE_THRESHOLD = 0.45` (cosine similarity = `1 - cosine_distance`) is defined in `app/pipeline/retrieve.py` / used by `app/pipeline/verify.py`. Entities whose top-k chunks all fall below this threshold are marked `unsupported` with an explicit “no supporting passage found” note rather than letting the LLM speculate.
+
+**Why 0.45:** local `bge-small` cosine scores are typically lower than OpenAI `text-embedding-3-small`. 0.45 filters clear mismatches while still admitting on-topic monographs; raise it if you see false supported/contradicted calls on weak retrieval.
+
+### Embeddings tradeoff (Step 4)
+Tech-stack preference was OpenAI `text-embedding-3-small` (1536-d). To keep the stack free/no card, embeddings use **FastEmbed** `BAAI/bge-small-en-v1.5` (384-d) stored in pgvector. Schema migration `0002` resizes the vector column. This is an intentional scope tradeoff, called out here rather than left silent.
 
 ### Chunking strategy (Step 4)
-Reference document chunks are split on drug/section headers (regex on ALL-CAPS or bold paragraph markers) rather than fixed token windows, preserving monograph coherence for accurate retrieval.
+Reference document chunks are split on drug/section headers (ALL-CAPS lines, labeled `Drug:`/`Monograph:` headers, numbered drug titles) rather than fixed token windows, preserving monograph coherence for accurate retrieval. Chunks are cached per `reference_document_id` and reused across jobs when the same `content_hash` already has embedded chunks.
 
 ### LLM output validation
 Entity extraction uses a Pydantic schema validated against the LLM JSON output. On a validation failure the prompt is retried once with the validation error appended. If the second attempt also fails the stage is explicitly marked `failed` — never silently swallowed.
@@ -244,7 +251,7 @@ Entity extraction uses a Pydantic schema validated against the LLM JSON output. 
 Upload returns `{job_id}` immediately. All processing runs in the Celery worker (`worker` service). The HTTP request is never blocked waiting for LLM calls.
 
 ### Retrieval evaluation approach (Step 4 scope note)
-Manual spot-check: for each of the 3 known-contradicted medications in `primary_document_medical.docx`, the correct reference monograph was confirmed to appear in the top-3 cosine-similarity results. Full automated retrieval eval is deferred as out of scope for the time budget.
+Manual / fixture spot-check: for a deliberately wrong Warfarin dose (20 mg vs monograph 2–5 mg), retrieval is expected to surface the Warfarin monograph in the top-3 results and verification returns `contradicted` with a citation (`tests/test_rag.py`). Full automated retrieval eval across the assignment’s primary document is deferred as intentional time-box scope-limiting, not an unnoticed gap.
 
 ---
 

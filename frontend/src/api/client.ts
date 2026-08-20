@@ -62,6 +62,16 @@ export interface CriticalPointBrief {
   source_excerpt: string;
 }
 
+export interface VerificationBrief {
+  id: string;
+  status: "supported" | "contradicted" | "unsupported" | string;
+  explanation: string;
+  confidence: number | null;
+  cited_chunk_id: string | null;
+  cited_passage: string | null;
+  cited_section_label: string | null;
+}
+
 export interface EntityBrief {
   id: string;
   drug_name: string;
@@ -72,6 +82,7 @@ export interface EntityBrief {
   duration: string | null;
   indication: string | null;
   source_page: number | null;
+  verification: VerificationBrief | null;
 }
 
 export interface JobResponse {

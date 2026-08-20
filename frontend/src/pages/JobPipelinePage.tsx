@@ -283,36 +283,60 @@ export default function JobPipelinePage() {
                 {job.entities && job.entities.length > 0 && (
                   <section className="bg-white border border-slate-200 rounded-xl p-5">
                     <h2 className="text-sm font-semibold text-slate-800 mb-3">
-                      Extracted medications
+                      Extracted medications & verification
                     </h2>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead className="text-slate-500 border-b">
-                          <tr>
-                            <th className="py-2 pr-2">Drug</th>
-                            <th className="py-2 pr-2">Dose</th>
-                            <th className="py-2 pr-2">Route</th>
-                            <th className="py-2 pr-2">Frequency</th>
-                            <th className="py-2 pr-2">Duration</th>
-                            <th className="py-2">Indication</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {job.entities.map((e) => (
-                            <tr key={e.id} className="border-b border-slate-100">
-                              <td className="py-2 pr-2 font-medium text-slate-800">{e.drug_name}</td>
-                              <td className="py-2 pr-2 text-slate-600">
-                                {[e.dose, e.unit].filter(Boolean).join(" ") || "—"}
-                              </td>
-                              <td className="py-2 pr-2 text-slate-600">{e.route || "—"}</td>
-                              <td className="py-2 pr-2 text-slate-600">{e.frequency || "—"}</td>
-                              <td className="py-2 pr-2 text-slate-600">{e.duration || "—"}</td>
-                              <td className="py-2 text-slate-600">{e.indication || "—"}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                    <ul className="space-y-4">
+                      {job.entities.map((e) => {
+                        const v = e.verification;
+                        const badge =
+                          v?.status === "supported"
+                            ? "bg-green-100 text-green-800 border-green-200"
+                            : v?.status === "contradicted"
+                              ? "bg-red-100 text-red-800 border-red-200"
+                              : v?.status === "unsupported"
+                                ? "bg-amber-100 text-amber-900 border-amber-200"
+                                : "bg-slate-100 text-slate-600 border-slate-200";
+                        return (
+                          <li key={e.id} className="border border-slate-100 rounded-lg p-3">
+                            <div className="flex flex-wrap items-center gap-2 mb-1">
+                              <span className="font-medium text-sm text-slate-800">{e.drug_name}</span>
+                              <span className="text-xs text-slate-500">
+                                {[e.dose, e.unit].filter(Boolean).join(" ")}
+                                {e.route ? ` · ${e.route}` : ""}
+                                {e.frequency ? ` · ${e.frequency}` : ""}
+                              </span>
+                              {v && (
+                                <span
+                                  className={`text-[10px] uppercase font-semibold tracking-wide px-2 py-0.5 rounded-full border ${badge}`}
+                                >
+                                  {v.status}
+                                </span>
+                              )}
+                            </div>
+                            {e.indication && (
+                              <p className="text-xs text-slate-500 mb-1">Indication: {e.indication}</p>
+                            )}
+                            {v && (
+                              <div className="mt-2 text-xs text-slate-600 space-y-1">
+                                <p>{v.explanation}</p>
+                                {v.cited_passage && (
+                                  <blockquote className="border-l-2 border-blue-300 pl-3 italic text-slate-500">
+                                    {v.cited_section_label && (
+                                      <span className="not-italic font-medium text-slate-600">
+                                        {v.cited_section_label}:{" "}
+                                      </span>
+                                    )}
+                                    {v.cited_passage.length > 280
+                                      ? `${v.cited_passage.slice(0, 280)}…`
+                                      : v.cited_passage}
+                                  </blockquote>
+                                )}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </section>
                 )}
 

@@ -6,7 +6,7 @@ from pgvector.sqlalchemy import Vector
 
 from app.db.base import Base
 
-EMBEDDING_DIM = 1536  # text-embedding-3-small
+EMBEDDING_DIM = 384  # BAAI/bge-small-en-v1.5 via FastEmbed
 
 
 class ReferenceChunk(Base):
