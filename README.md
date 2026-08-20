@@ -22,7 +22,7 @@ cp .env.example .env
 # Edit .env and fill in your API key(s)
 
 # 3. Start all services
-docker-compose up --build
+docker compose up --build
 ```
 
 The stack will be available at:
@@ -34,10 +34,10 @@ The stack will be available at:
 
 ### Seed Demo User
 
-After `docker-compose up`, run the seed script once:
+After `docker compose up`, run the seed script once:
 
 ```bash
-docker-compose exec backend python scripts/seed.py
+docker compose exec backend python scripts/seed.py
 ```
 
 **Demo credentials:**
@@ -46,7 +46,15 @@ docker-compose exec backend python scripts/seed.py
 | Email    | `demo@medverify.com`   |
 | Password | `Demo1234!`            |
 
----
+### Try the pipeline (Step 2)
+
+1. Log in at http://localhost:5173
+2. Open **Upload documents**
+3. Upload any PDF/DOCX pair (e.g. the provided medical documents in the repo)
+4. Watch the eight stages advance live on the job page
+5. Refresh mid-run — status comes from the DB, not memory
+
+To force a stage failure: set `FAIL_STAGE=embedded` in `.env`, recreate the worker (`docker compose up -d --force-recreate worker`), and upload again.
 
 ## Architecture Overview
 
@@ -178,8 +186,30 @@ Powers real-time pipeline visibility via SSE.
 
 ## Key Design Decisions
 
-### Transaction boundary (Step 2 — documented here as required by §3.3)
-On `POST /documents/upload`, the document rows (primary + reference) and the job row are created in a **single SQLAlchemy transaction**. If any part fails — file write, DB insert, Celery enqueue error — the transaction rolls back and no partial state is left. The Celery `.delay()` call is made *after* the commit so the task can never reference a non-existent job row.
+### Transaction boundary (Step 2 — required by §3.3)
+`POST /documents/upload` does the following:
+
+1. Validate file types (PDF/DOCX only) and read bytes into memory.
+2. Write both files to the shared `uploads` volume.
+3. In a **single DB transaction**, insert: primary document, reference document, job row, and all eight `job_stages` rows (status=`pending`).
+4. **Commit** the transaction.
+5. **Then** call `process_job.delay(job_id)` — Celery enqueue happens only after commit so the worker never races a missing job row.
+6. Return `{ job_id }` immediately (HTTP never waits on the pipeline).
+
+If the DB transaction fails, the transaction is rolled back and any files already written are deleted. If Celery enqueue fails after commit, the job is marked `failed` so it cannot hang in `pending`.
+
+### Async pipeline (Step 2)
+The Celery worker advances stages in order:  
+`parsed → chunked → embedded → summarized → key points extracted → entities extracted → verified → done`.
+
+Each stage is a stub (sleep + no GenAI). Stage start/end updates `job_stages` with timestamps. On exception the stage and job are marked `failed` with `error_message` — jobs never stay stuck in `running`.
+
+Live progress: `GET /jobs/{id}/stream` (SSE) polls the DB every 0.5s.  
+Refresh-safe snapshot: `GET /jobs/{id}` reads the same DB state.
+
+Structured logs: each stage emits `stage_start` / `stage_end` with `job_id`, stage name, duration, and outcome.
+
+To artificially fail a stage for testing, set `FAIL_STAGE=<stage_name>` on the worker (e.g. `FAIL_STAGE=embedded`) and restart it.
 
 ### User ownership
 Every query against `documents`, `jobs`, `reference_chunks`, `extracted_entities`, `verifications`, `summaries`, and `critical_points` applies a `WHERE user_id = :current_user_id` filter derived from the JWT. This is enforced at the SQLAlchemy query layer, not just at the route level. A cross-user isolation test in `tests/test_auth.py` proves user B cannot access user A's job.

@@ -95,13 +95,12 @@ async def test_cross_user_job_isolation(client: AsyncClient, db: AsyncSession, u
     # User A can see the job
     token_a = make_token(user_a)
     resp_a = await client.get(f"/api/v1/jobs/{job.id}", headers={"Authorization": f"Bearer {token_a}"})
-    # Route not yet implemented in Step 1 — 404 from the router is acceptable here;
-    # the critical assertion is that user B also gets non-200.
-    assert resp_a.status_code in (200, 404)
+    assert resp_a.status_code == 200
+    assert resp_a.json()["id"] == str(job.id)
 
     # User B must NOT be able to see user A's job (ownership enforced)
     token_b = make_token(user_b)
     resp_b = await client.get(f"/api/v1/jobs/{job.id}", headers={"Authorization": f"Bearer {token_b}"})
-    assert resp_b.status_code in (403, 404), (
+    assert resp_b.status_code == 404, (
         f"User B should not access user A's job. Got {resp_b.status_code}: {resp_b.text}"
     )

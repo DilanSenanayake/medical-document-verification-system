@@ -1,36 +1,188 @@
 """
-Job routes — Step 1 provides only the GET /jobs/{id} stub to enforce ownership.
-Full implementation (upload, SSE stream) added in Step 2.
+Job routes — snapshot + SSE stream. Ownership enforced via user_id filter.
 """
-import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import uuid
+from typing import AsyncGenerator, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user
-from app.db.session import get_db
-from app.models.job import Job
+from app.core.security import decode_access_token
+from app.db.session import AsyncSessionLocal, get_db
+from app.models.document import Document
+from app.models.job import Job, JobStatus
 from app.models.user import User
+from app.pipeline.stages import PIPELINE_STAGES
+from app.schemas.jobs import DocumentBrief, JobResponse, StageResponse
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
+SSE_POLL_INTERVAL_SECONDS = 0.5
+TERMINAL_STATUSES = {JobStatus.done, JobStatus.failed}
 
-@router.get("/{job_id}")
+_optional_bearer = HTTPBearer(auto_error=False)
+
+
+async def get_current_user_optional(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+    db: AsyncSession = Depends(get_db),
+) -> Optional[User]:
+    if credentials is None:
+        return None
+    user_id_str = decode_access_token(credentials.credentials)
+    if not user_id_str:
+        return None
+    try:
+        user_id = uuid.UUID(user_id_str)
+    except ValueError:
+        return None
+    result = await db.execute(select(User).where(User.id == user_id))
+    return result.scalar_one_or_none()
+
+
+def _sort_stages(stages) -> list:
+    order = {name: i for i, name in enumerate(PIPELINE_STAGES)}
+    return sorted(stages, key=lambda s: order.get(s.stage_name, 999))
+
+
+async def _load_job_for_user(db: AsyncSession, job_id: uuid.UUID, user_id: uuid.UUID) -> Optional[Job]:
+    result = await db.execute(
+        select(Job)
+        .where(Job.id == job_id, Job.user_id == user_id)
+        .options(selectinload(Job.stages))
+    )
+    return result.scalar_one_or_none()
+
+
+async def _build_job_response(db: AsyncSession, job: Job) -> JobResponse:
+    primary = await db.get(Document, job.primary_document_id)
+    reference = await db.get(Document, job.reference_document_id)
+    stages = _sort_stages(job.stages or [])
+    return JobResponse(
+        id=job.id,
+        status=job.status.value if hasattr(job.status, "value") else str(job.status),
+        created_at=job.created_at,
+        primary_document=DocumentBrief(
+            id=primary.id,
+            filename=primary.filename,
+            kind=primary.kind.value if hasattr(primary.kind, "value") else str(primary.kind),
+        )
+        if primary
+        else None,
+        reference_document=DocumentBrief(
+            id=reference.id,
+            filename=reference.filename,
+            kind=reference.kind.value if hasattr(reference.kind, "value") else str(reference.kind),
+        )
+        if reference
+        else None,
+        stages=[
+            StageResponse(
+                id=s.id,
+                stage_name=s.stage_name,
+                status=s.status.value if hasattr(s.status, "value") else str(s.status),
+                started_at=s.started_at,
+                finished_at=s.finished_at,
+                error_message=s.error_message,
+            )
+            for s in stages
+        ],
+    )
+
+
+async def _resolve_user_for_stream(token: Optional[str], db: AsyncSession) -> User:
+    """EventSource cannot set Authorization headers — accept ?token= as well."""
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing token")
+    user_id_str = decode_access_token(token)
+    if not user_id_str:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+    try:
+        user_id = uuid.UUID(user_id_str)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject")
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    return user
+
+
+@router.get("/{job_id}", response_model=JobResponse)
 async def get_job(
     job_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> dict:
-    result = await db.execute(
-        select(Job).where(Job.id == job_id, Job.user_id == current_user.id)
-    )
-    job = result.scalar_one_or_none()
+) -> JobResponse:
+    """Full job status snapshot (DB-backed — safe across page refresh)."""
+    job = await _load_job_for_user(db, job_id, current_user.id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    return await _build_job_response(db, job)
+
+
+@router.get("/{job_id}/stream")
+async def stream_job(
+    job_id: uuid.UUID,
+    token: Optional[str] = Query(None, description="JWT for EventSource clients"),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_db),
+) -> StreamingResponse:
+    """
+    SSE stream of job stage updates. Polls DB every 0.5s until job reaches done/failed.
+    Auth via Bearer header OR ?token= query (EventSource cannot set headers).
+    """
+    user = current_user
+    if user is None:
+        user = await _resolve_user_for_stream(token, db)
+
+    job = await _load_job_for_user(db, job_id, user.id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
 
-    return {
-        "id": str(job.id),
-        "status": job.status,
-        "created_at": job.created_at.isoformat(),
-    }
+    user_id = user.id
+
+    async def event_generator() -> AsyncGenerator[str, None]:
+        last_payload: Optional[str] = None
+        while True:
+            async with AsyncSessionLocal() as session:
+                job_row = await _load_job_for_user(session, job_id, user_id)
+                if job_row is None:
+                    yield f"event: error\ndata: {json.dumps({'detail': 'Job not found'})}\n\n"
+                    break
+
+                response = await _build_job_response(session, job_row)
+                payload = response.model_dump_json()
+
+                if payload != last_payload:
+                    yield f"event: job\ndata: {payload}\n\n"
+                    last_payload = payload
+
+                if job_row.status in TERMINAL_STATUSES:
+                    yield f"event: complete\ndata: {payload}\n\n"
+                    break
+
+            await asyncio.sleep(SSE_POLL_INTERVAL_SECONDS)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
