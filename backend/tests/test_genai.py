@@ -1,4 +1,4 @@
-"""Step 3 — parsing, entity schema validation, critical-point grounding."""
+"""Parsing, entity schema validation, critical-point grounding."""
 
 from __future__ import annotations
 

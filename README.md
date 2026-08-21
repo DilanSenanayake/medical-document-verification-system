@@ -8,7 +8,7 @@ A full-stack application that ingests a primary medical document and a reference
 
 ### Prerequisites
 - Docker Desktop (or Docker Engine + Compose)
-- A free [Groq API key](https://console.groq.com/keys) (or Anthropic as fallback)
+- A [Groq API key](https://console.groq.com/keys)
 
 ### Setup (under 10 minutes)
 
@@ -43,6 +43,22 @@ On backend start, migrations run and the demo user is seeded automatically.
 
 Optional manual re-seed: `docker compose exec backend python scripts/seed.py`
 
+---
+
+## Demo deployment (Oracle Cloud VM)
+
+Hosted on an Oracle Cloud Ubuntu VM with Docker Compose (`docker compose up --build -d`).
+
+**Public IP:** `80.225.196.64`
+
+| Service  | URL |
+|----------|-----|
+| Frontend | http://80.225.196.64:5173 |
+| Backend  | http://80.225.196.64:8000 |
+| API docs | http://80.225.196.64:8000/docs |
+
+**Demo login:** `demo@medverify.com` / `Demo1234!`
+
 ## Architecture Overview
 
 ```
@@ -59,8 +75,8 @@ Optional manual re-seed: `docker compose exec backend python scripts/seed.py`
                     ┌────────────────────────┼───────────────┐
                     ▼                        ▼               ▼
              ┌────────────┐        ┌──────────────┐  ┌───────────┐
-             │ PostgreSQL │        │    Redis     │  │   Groq /   │
-             │  +pgvector │        │  (broker)    │  │ Anthropic  │
+             │ PostgreSQL │        │    Redis     │  │   Groq     │
+             │  +pgvector │        │  (broker)    │  │            │
              └────────────┘        └──────────────┘  └───────────┘
 ```
 
@@ -93,7 +109,7 @@ Optional manual re-seed: `docker compose exec backend python scripts/seed.py`
 | `kind`         | ENUM              | `primary` or `reference`              |
 | `filename`     | VARCHAR(512)      |                                       |
 | `storage_path` | VARCHAR(1024)     | Absolute path inside container        |
-| `content_hash` | VARCHAR(64)       | SHA-256, used for dedup (Step 4)      |
+| `content_hash` | VARCHAR(64)       | SHA-256, used for dedup               |
 | `uploaded_at`  | TIMESTAMPTZ       |                                       |
 
 ### `jobs`
@@ -125,7 +141,7 @@ Powers real-time pipeline visibility via SSE.
 | `id`                    | UUID PK           |                               |
 | `reference_document_id` | UUID FK → docs    |                               |
 | `content`               | TEXT              |                               |
-| `embedding`             | VECTOR(1536)      | text-embedding-3-small        |
+| `embedding`             | VECTOR(384)       | FastEmbed `bge-small-en-v1.5` |
 | `section_label`         | VARCHAR(512)      | Drug/section header           |
 | `page_number`           | INTEGER           |                               |
 | `metadata`              | JSON              |                               |
@@ -173,7 +189,7 @@ Powers real-time pipeline visibility via SSE.
 
 ## Key Design Decisions
 
-### Transaction boundary (Step 2 — required by §3.3)
+### Transaction boundary (required by assignment §3.3)
 `POST /documents/upload` does the following:
 
 1. Validate file types (PDF/DOCX only) and read bytes into memory.
@@ -185,7 +201,7 @@ Powers real-time pipeline visibility via SSE.
 
 If the DB transaction fails, the transaction is rolled back and any files already written are deleted. If Celery enqueue fails after commit, the job is marked `failed` so it cannot hang in `pending`.
 
-### Async pipeline (Step 2–3)
+### Async pipeline
 The Celery worker advances stages in order:  
 `parsed → chunked → embedded → summarized → key points extracted → entities extracted → verified → done`.
 
@@ -209,12 +225,12 @@ Structured logs: each stage emits `stage_start` / `stage_end` with `job_id`, sta
 
 To artificially fail a stage for testing, set `FAIL_STAGE=<stage_name>` on the worker (e.g. `FAIL_STAGE=embedded`) and restart it.
 
-### Summary tone & length (Step 3)
+### Summary tone & length
 The summarizer targets **~150–250 words** of plain language for a patient/caregiver audience: neutral, non-alarmist, no invented clinical advice. Prompt constraints require using only information present in the primary document.
 
-**Default LLM:** Groq `openai/gpt-oss-120b` via the OpenAI-compatible API (`GROQ_API_KEY`). (Llama 3.3 was retired on Groq’s free/dev tier in Aug 2026.) Optional fallback: Anthropic `claude-3-5-haiku-20241022` if `ANTHROPIC_API_KEY` is set and Groq is not. For a faster/cheaper Groq option set `GROQ_MODEL=openai/gpt-oss-20b`.
+**Default LLM:** Groq `openai/gpt-oss-120b` via the OpenAI-compatible API (`GROQ_API_KEY`). For a faster/cheaper option set `GROQ_MODEL=openai/gpt-oss-20b`.
 
-### Critical points definition & ranking (Step 3)
+### Critical points definition & ranking
 **Critical** means patient must-not-miss items already written in the primary document: dose timing, duration limits, side effects to report immediately, hold/stop instructions, and follow-up/lab checks. The system does **not** invent clinical advice.
 
 Points are returned in safety-priority order: (1) immediate safety warnings, (2) timing/administration constraints, (3) duration limits, (4) follow-ups — capped at ~8. Each point requires a `source_excerpt`; after the LLM call, any point whose excerpt fails a grounding check (substring / token overlap against the source text) is **dropped** before DB write.
@@ -225,21 +241,21 @@ Upload accepts a primary + reference pair each run (matches the provided assignm
 ### User ownership
 Every query against `documents`, `jobs`, `reference_chunks`, `extracted_entities`, `verifications`, `summaries`, and `critical_points` applies a `WHERE user_id = :current_user_id` filter derived from the JWT. This is enforced at the SQLAlchemy query layer, not just at the route level. A cross-user isolation test in `tests/test_auth.py` proves user B cannot access user A's job.
 
-### Retrieval relevance threshold (Step 4)
+### Retrieval relevance threshold
 The constant `RETRIEVAL_RELEVANCE_THRESHOLD = 0.45` (cosine similarity = `1 - cosine_distance`) is defined in `app/pipeline/retrieve.py` / used by `app/pipeline/verify.py`. Entities whose top-k chunks all fall below this threshold are marked `unsupported` with an explicit “no supporting passage found” note rather than letting the LLM speculate.
 
-**Why 0.45:** local `bge-small` cosine scores are typically lower than OpenAI `text-embedding-3-small`. 0.45 filters clear mismatches while still admitting on-topic monographs; raise it if you see false supported/contradicted calls on weak retrieval.
+**Why 0.45:** local `bge-small` cosine scores are typically moderate; 0.45 filters clear mismatches while still admitting on-topic monographs. Raise it if you see false supported/contradicted calls on weak retrieval.
 
-### Embeddings tradeoff (Step 4)
-Tech-stack preference was OpenAI `text-embedding-3-small` (1536-d). To keep the stack free/no card, embeddings use **FastEmbed** `BAAI/bge-small-en-v1.5` (384-d) stored in pgvector. Schema migration `0002` resizes the vector column. This is an intentional scope tradeoff, called out here rather than left silent.
+### Embeddings
+Embeddings use **FastEmbed** `BAAI/bge-small-en-v1.5` (384-d) stored in pgvector — runs locally in the worker with no external embedding API.
 
-### Chunking strategy (Step 4)
+### Chunking strategy
 Reference document chunks are split on drug/section headers (ALL-CAPS lines, labeled `Drug:`/`Monograph:` headers, numbered drug titles) rather than fixed token windows, preserving monograph coherence for accurate retrieval. Chunks are cached per `reference_document_id` and reused across jobs when the same `content_hash` already has embedded chunks.
 
 ### LLM output validation
 Entity extraction uses a Pydantic schema validated against the LLM JSON output. On a validation failure the prompt is retried once with the validation error appended. If the second attempt also fails the stage is explicitly marked `failed` — never silently swallowed.
 
-### Document view rendering (Step 5)
+### Document view rendering
 Primary documents are shown as **extracted plain text** (with `[Page N]` markers), not via `react-pdf`/PDF.js.  
 **Tradeoff:** avoids a DOCX→PDF conversion pipeline and works for both PDF and DOCX with the same UI; loses original pagination/layout fidelity. Citations surface the reference **section label**, **page number** (when available), and quoted passage in a side panel when a flagged issue is clicked (deep-link into a rendered reference PDF is Extra Credit and deferred).
 
@@ -262,8 +278,8 @@ Example: `docker compose logs -f worker | findstr job_id=` (PowerShell) or `grep
 ### Async pipeline
 Upload returns `{job_id}` immediately. All processing runs in the Celery worker (`worker` service). The HTTP request is never blocked waiting for LLM calls.
 
-### Retrieval evaluation approach (Step 4 scope note)
-Manual / fixture spot-check: for a deliberately wrong Warfarin dose (20 mg vs monograph 2–5 mg), retrieval is expected to surface the Warfarin monograph in the top-3 results and verification returns `contradicted` with a citation (`tests/test_rag.py`). Full automated retrieval eval across the assignment’s primary document is deferred as intentional time-box scope-limiting, not an unnoticed gap.
+### Retrieval evaluation approach
+Manual / fixture spot-check: for a deliberately wrong Warfarin dose (20 mg vs monograph 2–5 mg), retrieval is expected to surface the Warfarin monograph in the top-3 results and verification returns `contradicted` with a citation (`tests/test_rag.py`). Full automated retrieval eval across the assignment’s primary document is deferred as intentional scope-limiting, not an unnoticed gap.
 
 ---
 
@@ -271,8 +287,8 @@ Manual / fixture spot-check: for a deliberately wrong Warfarin dose (20 mg vs mo
 
 | Deferred item | Reason |
 |---------------|--------|
-| Deep-link citations into rendered reference PDF | Extra Credit — out of scope until Steps 1–5 done |
-| Duplicate upload detection | Extra Credit — out of scope |
+| Deep-link citations into rendered reference PDF | Extra Credit — deferred |
+| Duplicate upload detection | Extra Credit — deferred |
 | Reference library / “select existing formulary” UI | Upload-pair UX ships now; schema already supports reuse later |
 | PDF.js / DOCX→PDF conversion | Chose extracted-text review pane under time pressure |
 | JWT refresh rotation | Brief: no refresh rotation |

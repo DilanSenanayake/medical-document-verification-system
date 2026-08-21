@@ -1,5 +1,5 @@
 """
-Step 1 auth tests:
+Auth tests:
 - Signup, login, /me happy paths
 - Cross-user job isolation (user A cannot fetch user B's job)
 """
@@ -58,7 +58,7 @@ async def test_duplicate_signup_rejected(client: AsyncClient):
 async def test_cross_user_job_isolation(client: AsyncClient, db: AsyncSession, user_a: User, user_b: User):
     """
     User A creates a job. User B must receive 404 when requesting that job.
-    This test proves the user_id ownership filter is enforced at the query layer (§3.7).
+    This test proves the user_id ownership filter is enforced at the query layer.
     """
     # Create minimal document rows so FK constraints pass
     now = datetime.datetime.now(datetime.timezone.utc)

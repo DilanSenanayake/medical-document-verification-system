@@ -1,8 +1,7 @@
 """
 Embedding generation for reference chunks.
 
-Uses local FastEmbed (BAAI/bge-small-en-v1.5, 384-d) so RAG works without a paid
-embedding API. Documented as an intentional stack tradeoff vs OpenAI text-embedding-3-small.
+Uses local FastEmbed (BAAI/bge-small-en-v1.5, 384-d) stored in pgvector.
 """
 
 from __future__ import annotations

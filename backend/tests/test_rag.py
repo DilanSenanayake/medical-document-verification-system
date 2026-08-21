@@ -1,4 +1,4 @@
-"""Step 4 — chunking, retrieval threshold, contradicted verification."""
+"""Chunking, retrieval threshold, contradicted verification."""
 
 from __future__ import annotations
 

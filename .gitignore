@@ -20,13 +20,10 @@ frontend/dist/
 # Uploads (runtime data)
 uploads/
 
-# IDE
+# Local notes / IDE
 .vscode/
 .idea/
 *.DS_Store
-
-# Local notes
-instructions.txt
 
 # SSH private keys (never commit)
 *.key

@@ -480,7 +480,7 @@ export default function JobPipelinePage() {
                 {!job.summary && (!job.entities || job.entities.length === 0) && (
                   <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                     Pipeline finished but no GenAI outputs were stored. Ensure GROQ_API_KEY
-                    (or ANTHROPIC_API_KEY) is set and the GenAI stages succeeded.
+                    is set and the GenAI stages succeeded.
                   </p>
                 )}
               </div>

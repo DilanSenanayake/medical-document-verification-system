@@ -17,9 +17,8 @@ logger = logging.getLogger(__name__)
 RETRIEVAL_TOP_K = 3
 
 # Cosine similarity = 1 - cosine_distance. Below this, we refuse to let the LLM guess.
-# 0.45 is intentionally moderate for bge-small local embeddings (typically lower absolute
-# scores than OpenAI text-embedding-3-small). Chosen so clearly related monographs pass
-# while unrelated noise is filtered; tune upward if false supports appear.
+# 0.45 is intentionally moderate for bge-small local embeddings: clearly related
+# monographs pass while unrelated noise is filtered; tune upward if false supports appear.
 RETRIEVAL_RELEVANCE_THRESHOLD = 0.45
 
 
