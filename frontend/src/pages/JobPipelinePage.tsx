@@ -1,7 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMe, useLogout } from "../hooks/useAuth";
 import { JobResponse, jobsApi, jobStreamUrl } from "../api/client";
+
+function focusStageId(stages: JobResponse["stages"]): string | null {
+  const running = stages.find((s) => s.status === "running");
+  if (running) return running.id;
+  const failed = stages.find((s) => s.status === "failed");
+  if (failed) return failed.id;
+  if (stages.length > 0 && stages.every((s) => s.status === "done")) {
+    return stages[stages.length - 1].id;
+  }
+  const firstPending = stages.find((s) => s.status === "pending");
+  return firstPending?.id ?? stages[0]?.id ?? null;
+}
 
 const STAGE_LABELS: Record<string, string> = {
   parsed: "Parsed",
@@ -36,58 +48,124 @@ function statusClasses(status: string): string {
   }
 }
 
-function StageRow({
-  stage,
+function stageDuration(stage: JobResponse["stages"][number]): string | null {
+  if (stage.started_at && stage.finished_at) {
+    return (
+      (
+        (new Date(stage.finished_at).getTime() - new Date(stage.started_at).getTime()) /
+        1000
+      ).toFixed(1) + "s"
+    );
+  }
+  if (stage.status === "running") return "…";
+  return null;
+}
+
+function StageIcon({ status }: { status: string }) {
+  if (status === "running") {
+    return (
+      <span className="inline-block h-3.5 w-3.5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+    );
+  }
+  if (status === "done") {
+    return <span className="text-green-600 font-bold text-xs leading-none">✓</span>;
+  }
+  if (status === "failed") {
+    return <span className="text-red-600 font-bold text-xs leading-none">✕</span>;
+  }
+  return <span className="inline-block h-2.5 w-2.5 rounded-full bg-slate-300" />;
+}
+
+function PipelineStrip({
+  stages,
+  selectedId,
+  onSelect,
 }: {
-  stage: JobResponse["stages"][number];
+  stages: JobResponse["stages"];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
 }) {
-  const duration =
-    stage.started_at && stage.finished_at
-      ? (
-          (new Date(stage.finished_at).getTime() - new Date(stage.started_at).getTime()) /
-          1000
-        ).toFixed(1) + "s"
-      : stage.status === "running"
-        ? "…"
-        : "—";
+  return (
+    <ol className="flex items-center w-full gap-0">
+      {stages.map((stage, index) => {
+        const selected = stage.id === selectedId;
+        const isLast = index === stages.length - 1;
+        const connectorClass =
+          stage.status === "done"
+            ? "bg-green-400"
+            : stage.status === "failed"
+              ? "bg-red-300"
+              : stage.status === "running"
+                ? "bg-blue-300"
+                : "bg-slate-200";
+
+        return (
+          <li key={stage.id} className="flex items-center flex-1 min-w-0">
+            <button
+              type="button"
+              onClick={() => onSelect(stage.id)}
+              className={`flex-1 min-w-0 border rounded-lg px-1.5 py-2 text-center transition-shadow ${statusClasses(
+                stage.status
+              )} ${selected ? "ring-2 ring-blue-500 ring-offset-1 shadow-sm" : "hover:ring-1 hover:ring-slate-300"}`}
+            >
+              <div className="flex justify-center h-4 items-center mb-1">
+                <StageIcon status={stage.status} />
+              </div>
+              <p className="font-medium text-[10px] sm:text-xs leading-tight line-clamp-2">
+                {STAGE_LABELS[stage.stage_name] ?? stage.stage_name}
+              </p>
+            </button>
+            {!isLast && (
+              <div className={`w-2 sm:w-3 h-0.5 shrink-0 mx-0.5 ${connectorClass}`} aria-hidden />
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function StageDetailPanel({ stage }: { stage: JobResponse["stages"][number] }) {
+  const duration = stageDuration(stage);
+  const isActive = stage.status === "running";
 
   return (
-    <li
-      className={`flex items-start gap-4 border rounded-xl px-4 py-3 ${statusClasses(stage.status)}`}
-    >
-      <div className="mt-0.5 shrink-0">
-        {stage.status === "running" && (
-          <span className="inline-block h-4 w-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-        )}
-        {stage.status === "done" && (
-          <span className="text-green-600 font-bold text-sm">✓</span>
-        )}
-        {stage.status === "failed" && (
-          <span className="text-red-600 font-bold text-sm">✕</span>
-        )}
-        {stage.status === "pending" && (
-          <span className="inline-block h-3 w-3 rounded-full bg-slate-300" />
+    <div className={`mt-4 border rounded-xl px-5 py-4 ${statusClasses(stage.status)}`}>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <StageIcon status={stage.status} />
+        <h2 className="font-semibold text-sm sm:text-base">
+          {STAGE_LABELS[stage.stage_name] ?? stage.stage_name}
+        </h2>
+        <span className="text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full border border-current/20 opacity-80">
+          {stage.status}
+        </span>
+        {isActive && (
+          <span className="text-xs text-blue-700 font-medium">In progress</span>
         )}
       </div>
-      <div className="flex-1 min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-medium text-sm">
-            {STAGE_LABELS[stage.stage_name] ?? stage.stage_name}
-          </p>
-          <span className="text-xs uppercase tracking-wide opacity-80">{stage.status}</span>
+      <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+        <div>
+          <dt className="text-xs opacity-70">Started</dt>
+          <dd className="font-medium">{formatTime(stage.started_at)}</dd>
         </div>
-        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs opacity-80">
-          <span>Started: {formatTime(stage.started_at)}</span>
-          <span>Finished: {formatTime(stage.finished_at)}</span>
-          <span>Duration: {duration}</span>
+        <div>
+          <dt className="text-xs opacity-70">Finished</dt>
+          <dd className="font-medium">{formatTime(stage.finished_at)}</dd>
         </div>
-        {stage.error_message && (
-          <p className="mt-2 text-xs text-red-700 bg-red-50/80 rounded px-2 py-1">
-            {stage.error_message}
-          </p>
-        )}
-      </div>
-    </li>
+        <div>
+          <dt className="text-xs opacity-70">Duration</dt>
+          <dd className="font-medium">{duration ?? "—"}</dd>
+        </div>
+      </dl>
+      {stage.error_message && (
+        <p className="mt-3 text-sm text-red-700 bg-red-50/90 border border-red-200 rounded-lg px-3 py-2">
+          {stage.error_message}
+        </p>
+      )}
+      {stage.status === "pending" && (
+        <p className="mt-3 text-sm opacity-70">This stage has not started yet.</p>
+      )}
+    </div>
   );
 }
 
@@ -100,6 +178,9 @@ export default function JobPipelinePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [streamConnected, setStreamConnected] = useState(false);
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  const followLiveRef = useRef(true);
+  const lastFocusRef = useRef<string | null>(null);
 
   // Initial snapshot (also covers refresh mid-job)
   useEffect(() => {
@@ -107,6 +188,9 @@ export default function JobPipelinePage() {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setSelectedStageId(null);
+    followLiveRef.current = true;
+    lastFocusRef.current = null;
     jobsApi
       .get(jobId)
       .then((res) => {
@@ -128,6 +212,34 @@ export default function JobPipelinePage() {
       cancelled = true;
     };
   }, [jobId]);
+
+  // Prefer the live focus stage; keep a manual pick until the focus stage advances
+  useEffect(() => {
+    if (!job?.stages.length) return;
+    const focusId = focusStageId(job.stages);
+    if (!focusId) return;
+
+    const focusMoved = lastFocusRef.current !== focusId;
+    if (focusMoved) {
+      lastFocusRef.current = focusId;
+      followLiveRef.current = true;
+      setSelectedStageId(focusId);
+      return;
+    }
+
+    setSelectedStageId((current) => {
+      if (current == null) return focusId;
+      if (!job.stages.some((s) => s.id === current)) return focusId;
+      if (followLiveRef.current) return focusId;
+      return current;
+    });
+  }, [job]);
+
+  function selectStage(id: string) {
+    const focusId = job ? focusStageId(job.stages) : null;
+    followLiveRef.current = id === focusId;
+    setSelectedStageId(id);
+  }
 
   // Live SSE updates (EventSource + ?token= because browsers cannot set Authorization)
   useEffect(() => {
@@ -188,7 +300,7 @@ export default function JobPipelinePage() {
         </div>
       </nav>
 
-      <main className="max-w-2xl mx-auto py-10 px-6">
+      <main className="max-w-6xl mx-auto py-10 px-6">
         <div className="mb-6">
           <h1 className="text-2xl font-semibold text-slate-800">Pipeline progress</h1>
           <p className="text-sm text-slate-500 mt-1 font-mono break-all">
@@ -240,16 +352,24 @@ export default function JobPipelinePage() {
                 No stages yet — waiting for worker…
               </p>
             ) : (
-              <ol className="space-y-3">
-                {job.stages.map((stage) => (
-                  <StageRow key={stage.id} stage={stage} />
-                ))}
-              </ol>
+              <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
+                <PipelineStrip
+                  stages={job.stages}
+                  selectedId={selectedStageId}
+                  onSelect={selectStage}
+                />
+                {(() => {
+                  const selected =
+                    job.stages.find((s) => s.id === selectedStageId) ??
+                    job.stages.find((s) => s.id === focusStageId(job.stages));
+                  return selected ? <StageDetailPanel stage={selected} /> : null;
+                })()}
+              </section>
             )}
 
             {job.status === "failed" && (
               <p className="mt-6 text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                Pipeline failed. See the failed stage above for details.
+                Pipeline failed. Open the failed step above for details.
               </p>
             )}
 
