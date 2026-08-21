@@ -234,12 +234,18 @@ export default function DocumentReviewPage() {
                     <p className="text-sm text-slate-700">{selected.verification.explanation}</p>
                     {selected.verification.cited_passage ? (
                       <blockquote className="mt-2 border-l-4 border-blue-400 bg-blue-50/60 rounded-r-lg px-3 py-2 text-sm text-slate-700">
-                        {selected.verification.cited_section_label && (
+                        {(selected.verification.cited_section_label ||
+                          selected.verification.cited_page_number != null) && (
                           <p className="text-xs font-semibold text-blue-800 mb-1">
-                            {selected.verification.cited_section_label}
-                            {job.reference_document
-                              ? ` · ${job.reference_document.filename}`
-                              : ""}
+                            {[
+                              selected.verification.cited_section_label,
+                              selected.verification.cited_page_number != null
+                                ? `p. ${selected.verification.cited_page_number}`
+                                : null,
+                              job.reference_document?.filename ?? null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
                           </p>
                         )}
                         <p className="whitespace-pre-wrap leading-relaxed">

@@ -147,8 +147,9 @@ export default function UploadPage() {
       <main className="max-w-3xl mx-auto py-10 px-6">
         <h1 className="text-2xl font-semibold text-slate-800 mb-2">Upload documents</h1>
         <p className="text-sm text-slate-500 mb-8">
-          Upload a primary clinical document and a reference monograph (PDF or DOCX).
-          Verification starts immediately in the background.
+          Upload a primary clinical document and select a reference formulary (PDF or DOCX).
+          For this demo, upload the provided reference each run; the backend caches embeddings by
+          content hash so re-uploads of the same file skip re-embedding.
         </p>
 
         <div className="grid gap-4 sm:grid-cols-2 mb-6">

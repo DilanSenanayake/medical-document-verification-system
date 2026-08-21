@@ -107,11 +107,13 @@ async def _build_job_response(db: AsyncSession, job: Job) -> JobResponse:
         if ver:
             passage = None
             section = None
+            page_num = None
             if ver.cited_chunk_id:
                 chunk = await db.get(ReferenceChunk, ver.cited_chunk_id)
                 if chunk:
                     passage = chunk.content
                     section = chunk.section_label
+                    page_num = chunk.page_number
             v_brief = VerificationBrief(
                 id=ver.id,
                 status=ver.status.value if hasattr(ver.status, "value") else str(ver.status),
@@ -120,6 +122,7 @@ async def _build_job_response(db: AsyncSession, job: Job) -> JobResponse:
                 cited_chunk_id=ver.cited_chunk_id,
                 cited_passage=passage,
                 cited_section_label=section,
+                cited_page_number=page_num,
             )
         entity_briefs.append(
             EntityBrief(

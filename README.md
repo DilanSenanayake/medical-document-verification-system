@@ -214,8 +214,13 @@ The summarizer targets **~150–250 words** of plain language for a patient/care
 
 **Default LLM:** Groq `openai/gpt-oss-120b` via the OpenAI-compatible API (`GROQ_API_KEY`). (Llama 3.3 was retired on Groq’s free/dev tier in Aug 2026.) Optional fallback: Anthropic `claude-3-5-haiku-20241022` if `ANTHROPIC_API_KEY` is set and Groq is not. For a faster/cheaper Groq option set `GROQ_MODEL=openai/gpt-oss-20b`.
 
-### Critical points grounding (Step 3)
-The model must return a `source_excerpt` per point. After the LLM call, any point whose excerpt is not grounded in the source text (substring / token overlap check) is **dropped** before DB write. The prompt forbids adding clinical advice absent from the document.
+### Critical points definition & ranking (Step 3)
+**Critical** means patient must-not-miss items already written in the primary document: dose timing, duration limits, side effects to report immediately, hold/stop instructions, and follow-up/lab checks. The system does **not** invent clinical advice.
+
+Points are returned in safety-priority order: (1) immediate safety warnings, (2) timing/administration constraints, (3) duration limits, (4) follow-ups — capped at ~8. Each point requires a `source_excerpt`; after the LLM call, any point whose excerpt fails a grounding check (substring / token overlap against the source text) is **dropped** before DB write.
+
+### Reference document selection
+Upload accepts a primary + reference pair each run (matches the provided assignment assets). The schema already keys jobs and chunks by `reference_document_id` and caches embeddings by `content_hash`, so a future “select from an institutional reference library” UI can reuse stored monographs without re-embedding. Building that library picker was deferred in favor of the verification pipeline.
 
 ### User ownership
 Every query against `documents`, `jobs`, `reference_chunks`, `extracted_entities`, `verifications`, `summaries`, and `critical_points` applies a `WHERE user_id = :current_user_id` filter derived from the JWT. This is enforced at the SQLAlchemy query layer, not just at the route level. A cross-user isolation test in `tests/test_auth.py` proves user B cannot access user A's job.
@@ -236,7 +241,7 @@ Entity extraction uses a Pydantic schema validated against the LLM JSON output. 
 
 ### Document view rendering (Step 5)
 Primary documents are shown as **extracted plain text** (with `[Page N]` markers), not via `react-pdf`/PDF.js.  
-**Tradeoff:** avoids a DOCX→PDF conversion pipeline and works for both PDF and DOCX with the same UI; loses original pagination/layout fidelity. Cited reference passages appear in a side panel when a flagged issue is clicked (deep-link into a rendered reference PDF is Extra Credit and deferred).
+**Tradeoff:** avoids a DOCX→PDF conversion pipeline and works for both PDF and DOCX with the same UI; loses original pagination/layout fidelity. Citations surface the reference **section label**, **page number** (when available), and quoted passage in a side panel when a flagged issue is clicked (deep-link into a rendered reference PDF is Extra Credit and deferred).
 
 ### Optimistic UI
 The upload page sets a local “Processing…” state **before** the upload HTTP request returns, then navigates to the live pipeline page as soon as `{job_id}` arrives.
@@ -268,6 +273,7 @@ Manual / fixture spot-check: for a deliberately wrong Warfarin dose (20 mg vs mo
 |---------------|--------|
 | Deep-link citations into rendered reference PDF | Extra Credit — out of scope until Steps 1–5 done |
 | Duplicate upload detection | Extra Credit — out of scope |
+| Reference library / “select existing formulary” UI | Upload-pair UX ships now; schema already supports reuse later |
 | PDF.js / DOCX→PDF conversion | Chose extracted-text review pane under time pressure |
 | JWT refresh rotation | Brief: no refresh rotation |
 | Separate vector DB | Brief: no extra infrastructure |

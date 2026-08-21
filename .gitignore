@@ -27,3 +27,8 @@ uploads/
 
 # Local notes
 instructions.txt
+
+# SSH private keys (never commit)
+*.key
+*.pem
+ssh-key-*

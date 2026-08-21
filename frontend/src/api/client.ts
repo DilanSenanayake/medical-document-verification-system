@@ -70,6 +70,7 @@ export interface VerificationBrief {
   cited_chunk_id: string | null;
   cited_passage: string | null;
   cited_section_label: string | null;
+  cited_page_number: number | null;
 }
 
 export interface EntityBrief {

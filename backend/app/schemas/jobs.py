@@ -44,6 +44,7 @@ class VerificationBrief(BaseModel):
     cited_chunk_id: Optional[uuid.UUID] = None
     cited_passage: Optional[str] = None
     cited_section_label: Optional[str] = None
+    cited_page_number: Optional[int] = None
 
     model_config = {"from_attributes": True}
 

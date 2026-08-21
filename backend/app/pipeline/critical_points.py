@@ -14,6 +14,17 @@ logger = logging.getLogger(__name__)
 
 CRITICAL_POINTS_SYSTEM = """You extract critical points a patient should notice from a medical document.
 
+Definition of "critical": items the patient must not miss — timing of a dose, duration limits,
+side effects to report immediately, follow-up appointments, or other explicit safety/adherence
+instructions written in the document.
+
+Ranking (return in this priority order):
+1. Immediate safety (e.g. report bleeding, allergic reaction, stop/hold instructions)
+2. Timing / administration constraints (with food, morning vs evening, INR monitoring)
+3. Duration limits and stop dates
+4. Follow-up appointments and lab checks
+Cap at ~8 points; prefer fewer high-priority items over a long checklist.
+
 Rules (hallucination control — mandatory):
 - Only surface points that are explicitly present in the source text.
 - Do NOT add clinical advice, warnings, or recommendations that are not written in the document.

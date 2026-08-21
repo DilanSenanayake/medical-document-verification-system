@@ -450,9 +450,17 @@ export default function JobPipelinePage() {
                                 <p>{v.explanation}</p>
                                 {v.cited_passage && (
                                   <blockquote className="border-l-2 border-blue-300 pl-3 italic text-slate-500">
-                                    {v.cited_section_label && (
+                                    {(v.cited_section_label || v.cited_page_number != null) && (
                                       <span className="not-italic font-medium text-slate-600">
-                                        {v.cited_section_label}:{" "}
+                                        {[
+                                          v.cited_section_label,
+                                          v.cited_page_number != null
+                                            ? `p. ${v.cited_page_number}`
+                                            : null,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(" · ")}
+                                        :{" "}
                                       </span>
                                     )}
                                     {v.cited_passage.length > 280
